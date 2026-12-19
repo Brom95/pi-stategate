@@ -504,6 +504,11 @@ export function teachingBlockHandler(deps: Deps) {
 	let landed = false;
 	return async (event: any): Promise<any> => {
 		const payload = event && event.payload;
+		// The teaching block is the repl variant's content: it teaches the door stategate puts up under repl, and it
+		// routes the session's work - a one-off bounded step to the shell tool, work that keeps its working directory,
+		// its environment or its state between calls to the runtime's cell. Under on and only pi's built-in codemode
+		// keeps the session and this block is not stategate's to land, so the payload is handed back as it is.
+		if (deps.sessionMode() !== SCRIPT_ONLY_MODE) return payload;
 		const result = payloadWithTeaching(payload);
 		if (result.patched) {
 			if (!landed) {
