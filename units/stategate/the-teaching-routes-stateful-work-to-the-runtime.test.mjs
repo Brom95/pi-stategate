@@ -1,6 +1,6 @@
-// Row 1.9 of stategate-carries-the-script-door (pi-workbench store): the door's teaching routes the session's work
-// to the right container - a one-off bounded step to the machine's shell tool, and work that keeps its working
-// directory, its environment or its state between calls to the runtime's cell. The block is the repl variant's: it
+// Row 1.9 of stategate-carries-the-script-door (pi-workbench store), reworked by the-teaching-routes-shell-work-to-the-bash-runtime:
+// the door's teaching routes the session's work to the right container - work that is shell itself to the bash
+// runtime's cell, and work that reaches the host tools or computes in JavaScript to the js cell. The block is the repl variant's: it
 // stands under repl, where stategate's door is up, and is absent under on and only, where pi's built-in keeps the
 // session.
 //
@@ -35,13 +35,13 @@ async function runTeaching(mode) {
 	return { text: String(payload.messages[0].content), answer, payload };
 }
 
-test("under repl the teaching block routes a one-off step to the shell tool and stateful work to the runtime's cell", async () => {
+test("under repl the teaching block routes shell work to the bash runtime and the rest to its own container", async () => {
 	const { text, answer, payload } = await runTeaching("repl");
 	assert.ok(text.includes(MARK_OPEN), "the teaching block did not land under repl: " + text.slice(0, 200));
-	// the machine's shell tool, named for a one-off bounded step
-	assert.ok(text.includes("tools.bash") && text.includes("one command"), "the block does not name the machine's shell tool for a one-off bounded step: " + text.slice(0, 400));
-	// the runtime's cell, named for work that keeps its working directory, its environment or its state between calls
-	assert.ok(text.includes("runtime") && text.includes("directory, environment"), "the block does not name the runtime's cell for work that keeps its directory, environment or state: " + text.slice(0, 400));
+	// the routing claim: work that is shell itself runs in the bash runtime's cell directly
+	assert.ok(text.includes("shell itself") && text.includes("`bash` runtime"), "the block does not route work that is shell itself to the bash runtime's cell: " + text.slice(0, 400));
+	// the js cell stays the home of work that reaches the host tools or computes in JavaScript
+	assert.ok(text.includes("computes in JavaScript"), "the block does not name the js cell as the home of host-tool work and JavaScript computation: " + text.slice(0, 400));
 	assert.equal(answer, payload, "the handler did not hand back the payload");
 });
 

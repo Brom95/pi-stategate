@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- The door's teaching routes shell work to the bash runtime: work that is shell itself - a project's commands, its
+  test runs, the git and npm steps whose directory and environment stand between them - is written as a cell of the
+  `bash` runtime and runs there directly, without a js wrapper; the js cell stays the home of work that reaches the
+  host tools or computes in JavaScript. The routing sentence rides the door's description, the carrier's hand and the
+  teaching block alike (OpenSpec change `the-teaching-routes-shell-work-to-the-bash-runtime`).
+
 ## [0.1.0] - 2026-12-19
 
 The machine's script door stands as its own package, moved out of `@brom95/pi-workbench` by the OpenSpec change
