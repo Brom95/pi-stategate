@@ -1,0 +1,29 @@
+{
+  "name": "@brom95/pi-stategate",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Brom95/pi-stategate.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "units/stategate/index.ts"
+  ],
+  "description": "The machine's script door as its own extension: the codemode tool a repl session is handed, its persistent REPL runtimes, the loadout carrier, the mode notice and the script-call advices - standing with the workbench and standing without it.",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./units/stategate/index.ts"]
+  },
+  "scripts": {
+    "test": "bun test --timeout 30000 --path-ignore-patterns 'scratch/**'",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
