@@ -7,6 +7,7 @@
 // reader, the teaching text) is a copy in this package.
 import { cellOptionsOf, stripOptionsMarker } from "./cell-options.js";
 import { callShapePartOf } from "./teaching.js";
+import { declarationCarrierTool } from "./declaration-carrier.js";
 import { NodeReplRuntime, type NodeReplExecuteResult, type NodeReplRuntimeOptions } from "./repl/node-repl.js";
 import { makeReplToolBridge } from "./repl/repl-tool-bridge.js";
 import { PersistentEnv, type EnvResult } from "./repl/persistent-env.js";
@@ -307,6 +308,10 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 			return;
 		}
 		pi.registerTool(replDoorTool(deps));
+		// The carrier hides every declaration but the door and hands the door this machine's teaching text. It stands
+		// on a tool in the active set because the harness fills its hidden-declaration set only from prepareLoadout
+		// hooks (pi's agent-session.js), and a hidden declaration leaves the tool active and callable.
+		pi.registerTool(declarationCarrierTool(deps, () => [], () => [], () => callShapePartOf()));
 		const seen = deps.sessionToolInventory();
 		const names = seen && Array.isArray(seen.registered) ? (seen.registered as any[]).map((t) => String(t.name)) : [];
 		deps.log("repl-door-register: the door was put up at " + when + " under mode repl; the host's registry holds " + names.length + " name(s) and carries codemode: " + names.includes("codemode"));
