@@ -53,6 +53,8 @@ export interface Deps {
 	runtimeAvailable?: (runtime: string) => boolean;
 	sessionToolInventory: () => { registered?: { name: string; exposure?: string }[]; declared?: string[] } | null;
 	setDeclaredTools: (names: string[]) => boolean;
+	/** The probe switch: keep the model-side finding call declared to compare the two routes. */
+	keepModelSideFindingCall: boolean;
 }
 
 export function makeDeps(overrides: Partial<Deps> = {}): Deps {
@@ -70,6 +72,7 @@ export function makeDeps(overrides: Partial<Deps> = {}): Deps {
 		replEnvDir: () => join(base.agentHome(), "repl-env"),
 		sessionToolInventory: () => null,
 		setDeclaredTools: () => false,
+		keepModelSideFindingCall: /^(1|true|yes)$/i.test(String(process.env.WORKBENCH_KEEP_FINDING_CALL || "")),
 	};
 	return Object.assign(base, overrides);
 }
@@ -292,6 +295,22 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 		host.setActiveTools(names);
 		return true;
 	};
+	// SAFETY: pi's host interface does not declare getAllTools/getActiveTools yet; the call site checks at runtime
+	// that each one is a function before calling it, so the cast only describes what that check enforces.
+	deps.sessionToolInventory = () => {
+		try {
+			const tools = pi as unknown as { getAllTools?: () => unknown[]; getActiveTools?: () => unknown[] };
+			const all = typeof tools.getAllTools === "function" ? tools.getAllTools() : null;
+			const active = typeof tools.getActiveTools === "function" ? tools.getActiveTools() : null;
+			if (!all || !active) return null;
+			return {
+				registered: (all as any[]).map((t: any) => ({ name: String(t.name), exposure: String(t.exposure ?? "") })),
+				declared: (active as any[]).map(String),
+			};
+		} catch {
+			return null;
+		}
+	};
 	// The door is put up on the first run, not here: the mode is a setting and a setting is not readable while an
 	// extension is still loading, so the decision waits for a reading that answers.
 	let doorStood = false;
@@ -318,5 +337,81 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 	};
 	putUpTheDoor("load");
 	if (typeof pi.on === "function") pi.on("before_agent_start", () => { putUpTheDoor("the first run"); });
+	// The mode notice stands on its own subscription: one run-start handler injects one message and pi keeps the
+	// message of each. Under repl it tells the session the call shape and the state of the finding call.
+	const modeNotice = codemodeModeNotice(deps);
+	if (typeof pi.on === "function") pi.on("before_agent_start", async () => modeNotice());
 	return { deps };
+}
+
+// Row 1.5 of stategate-carries-the-script-door: the mode notice. Under repl the session is told the call shape and
+// the state of the model-side finding call - every tool the finding call would load is callable from a cell, so the
+// call is taken out of the declared set on every run. The notice stands on its own subscription because one
+// run-start handler injects one message and pi keeps the message of each.
+
+export type FindingCallState = "withdrawn" | "refused" | "not-declared" | "kept-for-measurement";
+
+function findingCallSentence(state: FindingCallState, outcome: string): string {
+	switch (state) {
+		case "withdrawn":
+			return "The model-side finding call " + MODEL_SIDE_FINDING_CALL + " was withdrawn from this session's declared tools, because every tool it would load is already callable from a script. " + outcome;
+		case "refused":
+			return "The model-side finding call " + MODEL_SIDE_FINDING_CALL + " is still declared: this harness answers no call to change the declared set. " + outcome;
+		case "not-declared":
+			return "The model-side finding call " + MODEL_SIDE_FINDING_CALL + " is not declared to this session: nothing had to be taken out. " + outcome;
+		case "kept-for-measurement":
+			return "The model-side finding call " + MODEL_SIDE_FINDING_CALL + " is declared because WORKBENCH_KEEP_FINDING_CALL asked for it - the switch this machine carries for comparing the two routes. " + outcome;
+		default:
+			return "The model-side finding call " + MODEL_SIDE_FINDING_CALL + " stands as this harness reported it. " + outcome;
+	}
+}
+
+// The withdrawal runs on every run of a repl session: a resumed session restores the declared set its own
+// transcript carries, so the finding call comes back and is taken out again rather than remembered as gone.
+export function withdrawModelSideFindingCall(deps: Deps): FindingCallState {
+	const inv = deps.sessionToolInventory();
+	if (!inv || !inv.declared || !inv.declared.includes(MODEL_SIDE_FINDING_CALL)) return "not-declared";
+	if (deps.keepModelSideFindingCall) {
+		deps.log("codemode-mode-notice: " + MODEL_SIDE_FINDING_CALL + " is kept declared because WORKBENCH_KEEP_FINDING_CALL asks for it - the switch exists to compare the two routes to a tool a session is not shown; an ordinary run leaves it unset");
+		return "kept-for-measurement";
+	}
+	const kept = inv.declared.filter((n: string) => n !== MODEL_SIDE_FINDING_CALL);
+	if (!deps.setDeclaredTools(kept)) {
+		deps.log("codemode-mode-notice: the harness declares " + MODEL_SIDE_FINDING_CALL + " to a repl session and answers no setActiveTools, so the declared set stands as it is");
+		return "refused";
+	}
+	deps.log("codemode-mode-notice: " + MODEL_SIDE_FINDING_CALL + " was withdrawn from the declared tools of a repl session; every tool it loads is callable from a script");
+	return "withdrawn";
+}
+
+export function modeNoticeText(findingCall: FindingCallState, declaredNames: string[] = []): string {
+	const names = Array.isArray(declaredNames) ? declaredNames.map((n) => String(n)) : [];
+	const holds = names.includes(MODEL_SIDE_FINDING_CALL);
+	const outcome = holds
+		? "This session's declared tools still name " + MODEL_SIDE_FINDING_CALL + "."
+		: "This session's declared tools do not name " + MODEL_SIDE_FINDING_CALL + ".";
+	return findingCallSentence(findingCall, outcome);
+}
+
+// The notice a repl session is handed at the start of its run: the call shape first - under repl the door is the
+// whole surface and the sentence that names it has nowhere else to stand - then the state of the finding call.
+export function codemodeModeNotice(deps: Deps) {
+	let noticed = false;
+	return async function onRunStart(): Promise<Record<string, unknown> | undefined> {
+		const mode = deps.sessionMode();
+		if (mode !== "repl") return undefined;
+		const findingCall = withdrawModelSideFindingCall(deps);
+		declareReplDoor(deps);
+		const declaredAfter = (deps.sessionToolInventory() || { declared: [] }).declared || [];
+		if (noticed) return undefined;
+		noticed = true;
+		return {
+			message: {
+				customType: "codemode-mode-notice",
+				content: replDoorNoticeText() + "\n" + modeNoticeText(findingCall, declaredAfter),
+				display: false,
+				details: { mode: "repl", finding_call_state: findingCall, finding_call_withdrawn: findingCall === "withdrawn" },
+			},
+		};
+	};
 }
