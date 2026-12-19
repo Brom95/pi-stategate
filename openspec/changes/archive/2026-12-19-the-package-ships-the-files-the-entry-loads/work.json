@@ -1,0 +1,24 @@
+{
+  "goal": null,
+  "tasks": {},
+  "stages": {
+    "explore": {
+      "state": "approved",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T08:18:19Z",
+      "set_by": "the reader",
+      "reason": "мы занимаемся улучшением проекта pi-stategate и подготовкой его к публикации. remote для него готов... npm для публикаций уже настроен"
+    }
+  },
+  "cleared_goal": [
+    {
+      "state": "active",
+      "reason": "armed by his approval of explore: мы занимаемся улучшением проекта pi-stategate и подготовкой его к публикации. remote для него готов... npm для публикаций уже настроен",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T08:18:19Z",
+      "set_by": "the reader",
+      "left_row": "",
+      "holder": ""
+    }
+  ]
+}

@@ -11,7 +11,7 @@
     "access": "public"
   },
   "files": [
-    "units/stategate/index.ts"
+    "units/stategate"
   ],
   "description": "The machine's script door as its own extension: the codemode tool a repl session is handed, its persistent REPL runtimes, the loadout carrier, the mode notice and the script-call advices - standing with the workbench and standing without it.",
   "keywords": ["pi-package"],

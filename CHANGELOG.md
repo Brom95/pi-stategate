@@ -7,6 +7,11 @@
   `bash` runtime and runs there directly, without a js wrapper; the js cell stays the home of work that reaches the
   host tools or computes in JavaScript. The routing sentence rides the door's description, the carrier's hand and the
   teaching block alike (OpenSpec change `the-teaching-routes-shell-work-to-the-bash-runtime`).
+- The published package carries the files the entry loads: the `files` field named the entry alone and the tarball
+  held 3 files while the entry imports ten siblings and the whole repl/ runtime - a package installed from the
+  registry would fail to load. The field ships the whole unit, the set the installer ships, and a test holds the
+  tarball's contents against the entry's import closure (OpenSpec change
+  `the-package-ships-the-files-the-entry-loads`).
 
 ## [0.1.0] - 2026-12-19
 
