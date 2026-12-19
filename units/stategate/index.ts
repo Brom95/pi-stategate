@@ -341,6 +341,10 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 	// message of each. Under repl it tells the session the call shape and the state of the finding call.
 	const modeNotice = codemodeModeNotice(deps);
 	if (typeof pi.on === "function") pi.on("before_agent_start", async () => modeNotice());
+	// The teaching block lands at before_provider_request - the route that survives a forced prompt. It stands on its
+	// own subscription and answers with the payload it was handed, so a second patch (the workbench's rules block)
+	// sees this block's result and each mark-based patch touches only its own block.
+	if (typeof pi.on === "function") pi.on("before_provider_request", teachingBlockHandler(deps));
 	return { deps };
 }
 
@@ -413,5 +417,83 @@ export function codemodeModeNotice(deps: Deps) {
 				details: { mode: "repl", finding_call_state: findingCall, finding_call_withdrawn: findingCall === "withdrawn" },
 			},
 		};
+	};
+}
+
+// Row 1.7 of stategate-carries-the-script-door (design D4): the door's teaching rides a marked block stategate
+// patches into the request at before_provider_request - the route that survives a forced prompt. The block is the
+// rules-block pattern minus the watch and the compaction carry: it lives in the payload, it is mark-based, and it
+// touches only its own block, so the workbench's rules patch and this block never clobber one another.
+
+// The block's mark - distinct from the workbench's <machine_rules>, so the two payload patches, each mark-based,
+// each touch only their own block.
+const TEACHING_MARK_OPEN = "<stategate_teaching>";
+const TEACHING_MARK_CLOSE = "</stategate_teaching>";
+
+// The system text of a provider payload, wherever that payload keeps it: an OpenAI-shaped payload carries a system
+// message whose content is a string or an array of text blocks; an Anthropic-shaped payload carries `system`. The
+// answer names the object the text stands in and the field of it - that is where the block is put, and it is why the
+// payload handed back is the payload handed in.
+function systemTextOfPayload(payload: any): { found: boolean; text: string; holder: any; field: string } {
+	if (!payload) return { found: false, text: "", holder: null, field: "" };
+	if (typeof payload.system === "string") return { found: true, text: payload.system, holder: payload, field: "system" };
+	const messages = Array.isArray(payload.messages) ? payload.messages : [];
+	for (const message of messages) {
+		if (!message || message.role !== "system") continue;
+		if (typeof message.content === "string") return { found: true, text: message.content, holder: message, field: "content" };
+		if (Array.isArray(message.content)) {
+			const block = message.content.find((part: any) => part && typeof part.text === "string" && part.text.includes(TEACHING_MARK_OPEN))
+				|| message.content.find((part: any) => part && typeof part.text === "string");
+			if (block) return { found: true, text: String(block.text), holder: block, field: "text" };
+		}
+	}
+	return { found: false, text: "", holder: null, field: "" };
+}
+
+// The marked teaching block: the teaching text stategate composes, wrapped in the block's mark.
+function markedTeachingBlock(): string {
+	return TEACHING_MARK_OPEN + "\n" + callShapePartOf() + "\n" + TEACHING_MARK_CLOSE;
+}
+
+// Put the teaching block into the payload the run was handed: replaced where the block already stands, added where
+// none stands. The payload handed back is the payload handed in - pi assigns the value a before_provider_request
+// handler returns AS the payload, so an answer shaped { payload: ... } would replace the request with a one-field
+// object carrying neither messages nor model.
+export function payloadWithTeaching(payload: any): { patched: boolean; payload: any; action: string } {
+	const found = systemTextOfPayload(payload);
+	if (!found.found) return { patched: false, payload, action: "no-system-text" };
+	const body = String(found.text);
+	const block = markedTeachingBlock();
+	const start = body.indexOf(TEACHING_MARK_OPEN);
+	const end = body.indexOf(TEACHING_MARK_CLOSE);
+	let next: string;
+	let action: string;
+	if (start >= 0 && end > start) {
+		next = body.slice(0, start) + block + body.slice(end + TEACHING_MARK_CLOSE.length);
+		action = "replaced";
+	} else {
+		next = body.replace(/\s+$/, "") + "\n\n" + block;
+		action = "added";
+	}
+	found.holder[found.field] = next;
+	return { patched: true, payload, action };
+}
+
+// The before_provider_request handler that lands the teaching block. It stands on its own subscription; the answer
+// is the payload handed back, and a run whose block never lands is named in the journal.
+export function teachingBlockHandler(deps: Deps) {
+	let landed = false;
+	return async (event: any): Promise<any> => {
+		const payload = event && event.payload;
+		const result = payloadWithTeaching(payload);
+		if (result.patched) {
+			if (!landed) {
+				landed = true;
+				deps.log("stategate-teaching-block: the teaching block was " + result.action + " into the request's system text");
+			}
+		} else if (!landed) {
+			deps.log("stategate-teaching-block: the request carried no system text, so the teaching block could not land");
+		}
+		return result.payload;
 	};
 }
