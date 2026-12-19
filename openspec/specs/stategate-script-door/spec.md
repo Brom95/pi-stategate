@@ -132,7 +132,6 @@ for the harness reports success for a declared name it drops.
 - **WHEN** the harness offers no call to change the declared set
 - **THEN** the journal says the extension could not put its door in and that the session is left without a callable door
 
-
 ### Requirement: The model-side finding call stays withdrawn in the script-only mode
 
 A session in the script-only mode MUST have the model-side tool-finding call taken out of the tools it is declared,
@@ -200,7 +199,6 @@ form the script reaches it in, and SHALL name no form for a name the session's s
 - **WHEN** a written call names a tool through the dotted shape the doors teach or the underscored shape the bridge's
   protocol writes
 - **THEN** both read as the same tool, and the answer names its form
-
 
 ### Requirement: A script call that never started is answered with the shape that broke
 
@@ -317,7 +315,6 @@ bound - with a refusal naming the marker's shape, and no cell runs.
 - **WHEN** a cell's first line carries a `// @options:` line whose JSON is malformed
 - **THEN** the call answers the refusal naming the marker's shape, and no cell runs
 
-
 ### Requirement: The stateful tools are the foundation the runtimes stand on
 
 The extension SHALL carry stateful tools - bash, python, js - each a persistent, configurable execution environment
@@ -411,7 +408,6 @@ runtime.
 - **WHEN** a python cell carries a `@options` marker with a `timeout_ms` and the cell overruns it
 - **THEN** the cell is cut at the named bound and the cut names the bound and the preserved state
 
-
 ### Requirement: The session's text carries the repl door's description
 
 The text a repl session is greeted with SHALL name the door's call shape, its memory bound and its per-cell timeout,
@@ -488,17 +484,17 @@ built-in variant stays as it stands.
 
 ### Requirement: The door's teaching routes stateful work to its runtime
 
-The text a repl session is greeted with SHALL state the route stateful work takes: a shell step that runs once and
-is bounded and recorded by the machine goes to the machine's shell tool, and work that keeps its working directory,
-its environment or its state between calls goes to a cell of the runtime that holds it - a `cd` in a bash cell
-stands once, and a variable in a python cell stands across cells. The built-in door's variant carries no such
-routing: its door runs stateless per call.
+The text a repl session is greeted with SHALL state the route its work takes: work that is shell itself runs in a
+cell of the `bash` runtime directly, without a js wrapper, and work that reaches the host tools or computes in
+JavaScript runs in the js cell. A shell step that runs once and is bounded and recorded by the machine goes to the
+machine's shell tool. The built-in door's variant carries no such routing: its door runs stateless per call.
 
 #### Scenario: A repl session reads the routing
 
 - **WHEN** the session's text is composed for a repl session
-- **THEN** it names the machine's shell tool for a one-off bounded step and the runtime cell for work that keeps
-  its working directory, its environment or its state between calls
+- **THEN** it names the bash runtime's cell as the home of work that is shell itself - a project's commands, its
+  test runs, the git and npm steps whose directory and environment stand between them - and the js cell as the home
+  of work that reaches the host tools or computes in JavaScript
 
 #### Scenario: A built-in session carries no routing
 
@@ -531,4 +527,3 @@ workbench's own tools, rules and planning pipeline keep working.
 
 - **WHEN** a session runs with the workbench alone and asks one of its own tools
 - **THEN** the call runs and answers as it answers today
-
