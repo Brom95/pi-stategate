@@ -345,6 +345,25 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 	// own subscription and answers with the payload it was handed, so a second patch (the workbench's rules block)
 	// sees this block's result and each mark-based patch touches only its own block.
 	if (typeof pi.on === "function") pi.on("before_provider_request", teachingBlockHandler(deps));
+	// The written-call correction stands on the boundaries pi still decides whether a run continues. Each handler asks
+	// the harness its mode when the event arrives, and the bound is reset on every run start so a run owes its own two
+	// asks rather than spending a session-long counter.
+	const declaredNames = (): string[] => {
+		// SAFETY: pi documents getActiveTools() as the tools a session is declared; the code re-reads the entry shape
+		// before trusting it, and a host that answers nothing yields an empty list.
+		const host = pi as unknown as { getActiveTools?: () => unknown[] };
+		if (typeof host.getActiveTools !== "function") return [];
+		return host.getActiveTools()
+			.map((entry: any) => (typeof entry === "string" ? entry : entry && typeof entry.name === "string" ? entry.name : ""))
+			.filter((name: string) => name !== "");
+	};
+	const correction = writtenCallCorrection(deps, declaredNames);
+	if (typeof pi.on === "function") {
+		pi.on("message_end", correction.onMessageEnd);
+		pi.on("turn_end", correction.onTurnEnd);
+		pi.on("agent_before_settle", correction.onBeforeSettle);
+		pi.on("before_agent_start", () => { correction.reset(); });
+	}
 	return { deps };
 }
 
@@ -495,5 +514,169 @@ export function teachingBlockHandler(deps: Deps) {
 			deps.log("stategate-teaching-block: the request carried no system text, so the teaching block could not land");
 		}
 		return result.payload;
+	};
+}
+
+// Row 1.6 of stategate-carries-the-script-door: the advice that corrects a tool call the model wrote as prose. Under
+// repl the session writes its calls from a script; a message that is nothing but harness call markup is a call that
+// ran nothing, and the correction is handed to the model in the same run. The trigger is narrow on purpose: only a
+// whole harness call is corrected, only up to two asks per run, and a name already corrected is refused before the
+// bound is spent, because the first message already named the exact form.
+
+function writesCallsFromScript(deps: Deps): boolean {
+	return deps.sessionMode() === "repl";
+}
+
+function nameHiddenFromModel(deps: Deps, name: string): boolean {
+	if (!writesCallsFromScript(deps)) return false;
+	// Under repl the hiding is stategate's own: the carrier keeps one declaration standing and every other one leaves
+	// the request (declaration-carrier.js, KEEP_DECLARED), so the answer is that one standing name and no other.
+	return String(name || "").trim() !== KEEP_DECLARED;
+}
+
+const HARNESS_CALL_OPEN = "<tool_call>";
+const HARNESS_CALL_CLOSE = "</tool_call>";
+// The same shape the bridge reads the name from (internal/contract/run_ending.go harnessCallFuncName).
+const HARNESS_CALL_FUNC_NAME = /<function\s*(?:[=:]\s*([A-Za-z0-9_.\-]+)|name\s*=\s*"([^"]+)")/i;
+// What a codemode script reaches without this package registering anything: the four names the bridge's own
+// codemodeCarriesToolName answers true for.
+const PI_SCRIPT_TOOLS = ["read", "write", "edit", "bash"];
+
+function assistantTextOf(message: any): string {
+	if (!message) return "";
+	if (typeof message === "string") return message;
+	const blocks = Array.isArray(message.content) ? message.content : [];
+	return blocks.filter((b: any) => b && b.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n");
+}
+
+// The bridge's harnessCallStripTags, in TypeScript: from <tool_call> to its </tool_call> inclusive, and an opener
+// with no closer swallows the rest of the text.
+function stripHarnessCallBlocks(text: string): string {
+	let out = "";
+	let rest = text;
+	for (;;) {
+		const start = rest.indexOf(HARNESS_CALL_OPEN);
+		if (start < 0) return out + rest;
+		out += rest.slice(0, start);
+		const end = rest.indexOf(HARNESS_CALL_CLOSE, start);
+		if (end < 0) return out;
+		rest = rest.slice(start + end + HARNESS_CALL_CLOSE.length);
+	}
+}
+
+function isWholeWrittenCall(text: string): boolean {
+	if (!text.includes(HARNESS_CALL_OPEN) || !text.includes("<function=")) return false;
+	return stripHarnessCallBlocks(text).trim() === "";
+}
+
+function writtenCallName(text: string): string {
+	const found = HARNESS_CALL_FUNC_NAME.exec(text);
+	if (!found) return "";
+	for (const group of found.slice(1)) {
+		const trimmed = String(group || "").trim();
+		if (trimmed !== "") return trimmed;
+	}
+	return "";
+}
+
+// The underscores after the tools prefix belong to the shape, not to the name, and a prefix that was never followed
+// by one gets no claim about a form at all. Both separators a call of this shape is written with are stripped.
+export function nestedInnerToolName(name: string): string {
+	const trimmed = String(name || "").trim();
+	if (!trimmed.startsWith("tools")) return "";
+	const rest = trimmed.slice("tools".length);
+	const inner = rest.replace(/^[_.]+/, "");
+	if (inner === rest || inner === "" || /[\s"']/.test(inner)) return "";
+	return inner;
+}
+
+// The names the script of this session can reach, read from the host's own tool lists: the registered names and the
+// declared names. Stategate carries no surface reading of its own - the host reports the surface.
+function scriptNameLists(deps: Deps): { ours: string[]; shown: string[] } | null {
+	const inv = deps.sessionToolInventory();
+	if (!inv) return null;
+	const nameOf = (entry: any) => (entry && typeof entry.name === "string" ? entry.name : String(entry));
+	return {
+		ours: (inv.registered || []).map(nameOf),
+		shown: (inv.declared || []).map((n) => String(n)),
+	};
+}
+
+// The name a script of this session can reach, and the form that reaches it: pi's own four, or one of the tools this
+// package registered. Nothing else gets a form offered to it.
+function scriptFormFor(names: { ours: string[] } | null, name: string): string {
+	const inner = nestedInnerToolName(name);
+	const bare = inner === "" ? String(name || "").trim() : "";
+	const candidates = [inner, bare].filter((n) => n !== "");
+	for (const candidate of candidates) {
+		if (PI_SCRIPT_TOOLS.includes(candidate)) return "tools." + candidate + "({ ... })";
+		if (names && names.ours.includes(candidate)) return "tools." + candidate + "({ ... })";
+	}
+	return "";
+}
+
+export function writtenCallCorrection(deps: Deps, activeNames: () => string[] = () => []) {
+	const bound = { asked: 0, names: [] as string[] };
+	let carried: { text: string; turnIndex: number } | null = null;
+	const onMessageEnd = async function onMessageEnd(event: any): Promise<undefined> {
+		if (!writesCallsFromScript(deps)) return undefined;
+		const message = event && event.message;
+		if (message && message.role === "assistant") carried = { text: assistantTextOf(message), turnIndex: Number(event.turnIndex ?? -1) };
+		else carried = null;
+		return undefined;
+	};
+	async function decide(text: string, turnIndex: number, entriesRaw: unknown, outcome: string, boundary: string): Promise<Record<string, unknown> | undefined> {
+		if (outcome !== "completed") return undefined;
+		if (!isWholeWrittenCall(text)) return undefined;
+		const asked = writtenCallName(text);
+		if (asked === "") return undefined;
+		const names = scriptNameLists(deps);
+		if (activeNames().includes(asked) && !nameHiddenFromModel(deps, asked)) return undefined;
+		if (bound.names.includes(asked)) return undefined;
+		if (bound.asked >= 2) return undefined;
+		bound.names.push(asked);
+		bound.asked += 1;
+		const form = scriptFormFor(names, asked);
+		const head = "Your last message was a tool call written as text: " + asked + ". Nothing ran, and no call of that name is offered to a model of this session. ";
+		const body = form !== ""
+			? head + "In this mode the call belongs inside a codemode script, as " + form + ". Make that call now, or write the answer the reader is waiting for."
+			: head +
+			  (nestedInnerToolName(asked) !== ""
+					? "The shape tools_<name> says how a codemode script addresses a tool; this session's script declares no tool of that inner name, and no form is being claimed for it. "
+					: "This session's script declares no tool of that name, and no form is being claimed for it. ") +
+			  "From inside a codemode script, await tools.find_tool({ query }) answers the tool that fits the work asked, with its arguments, its action words and what it does. Ask there, then make the call, or write the answer the reader is waiting for.";
+		deps.log("written-call-caught: turn=" + String(turnIndex) + " boundary=" + boundary + " name=" + asked + " form=" + (form !== "" ? form : "none") + " attempt=" + bound.asked);
+		return {
+			entries: (Array.isArray(entriesRaw) ? (entriesRaw as unknown[]).slice() : []).concat([
+				{ type: "custom_message", customType: "written-call-correction", content: body, display: false, details: { asked, form, turn: turnIndex } },
+			]),
+			continue: true,
+		};
+	}
+	const onTurnEnd = async function onTurnEnd(event: any): Promise<Record<string, unknown> | undefined> {
+		if (!writesCallsFromScript(deps)) return undefined;
+		if (!event) return undefined;
+		if (Array.isArray(event.toolResults) && event.toolResults.length > 0) return undefined;
+		const out = await decide(assistantTextOf(event.message), Number(event.turnIndex ?? -1), event.entries, String(event.outcome ?? "completed"), "turn");
+		if (out) carried = null;
+		return out;
+	};
+	const onBeforeSettle = async function onBeforeSettle(event: any): Promise<Record<string, unknown> | undefined> {
+		if (!writesCallsFromScript(deps)) return undefined;
+		if (!carried) return undefined;
+		const out = await decide(carried.text, carried.turnIndex, event && event.entries, String((event && event.outcome) || "completed"), "settle");
+		carried = null;
+		return out;
+	};
+	return {
+		onTurnEnd,
+		onBeforeSettle,
+		onMessageEnd,
+		// The bound belongs to one run, not to the session.
+		reset: (): void => {
+			bound.asked = 0;
+			bound.names = [];
+			carried = null;
+		},
 	};
 }
