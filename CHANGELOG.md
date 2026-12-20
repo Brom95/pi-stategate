@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-20
+## [0.2.1] - 2026-12-20
 
 ### Added
 
@@ -41,5 +41,5 @@ The machine's script door stands as its own package, moved out of `@brom95/pi-wo
 - The codemode settings - `codemode.mode` and `codemode.inlineBudget` - are owned by this package: its installer
   ships the door's files and keeps the settings in step with the door, and the workbench's installer writes neither.
 
-[0.2.0]: https://www.npmjs.com/package/@brom95/pi-stategate/v/0.2.0
-[unreleased]: https://github.com/Brom95/pi-stategate/compare/v0.2.0...HEAD
+[0.2.1]: https://www.npmjs.com/package/@brom95/pi-stategate/v/0.2.1
+[unreleased]: https://github.com/Brom95/pi-stategate/compare/v0.2.1...HEAD
