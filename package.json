@@ -1,6 +1,6 @@
 {
   "name": "@brom95/pi-stategate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -13,7 +13,7 @@
   "files": [
     "units/stategate"
   ],
-  "description": "The machine's script door as its own extension: the codemode tool a repl session is handed, its persistent REPL runtimes, the loadout carrier, the mode notice and the script-call advices - standing with the workbench and standing without it.",
+  "description": "The machine's script door as its own extension: the codemode tool a repl session is handed, its persistent REPL runtimes, the container tool that gives each project a named persistent container of its own, the loadout carrier, the mode notice and the script-call advices - standing with the workbench and standing without it.",
   "keywords": ["pi-package"],
   "pi": {
     "extensions": ["./units/stategate/index.ts"]

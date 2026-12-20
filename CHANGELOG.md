@@ -1,17 +1,34 @@
 # Changelog
 
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
 ## [Unreleased]
 
-- The door's teaching routes shell work to the bash runtime: work that is shell itself - a project's commands, its
-  test runs, the git and npm steps whose directory and environment stand between them - is written as a cell of the
-  `bash` runtime and runs there directly, without a js wrapper; the js cell stays the home of work that reaches the
-  host tools or computes in JavaScript. The routing sentence rides the door's description, the carrier's hand and the
-  teaching block alike (OpenSpec change `the-teaching-routes-shell-work-to-the-bash-runtime`).
-- The published package carries the files the entry loads: the `files` field named the entry alone and the tarball
-  held 3 files while the entry imports ten siblings and the whole repl/ runtime - a package installed from the
-  registry would fail to load. The field ships the whole unit, the set the installer ships, and a test holds the
-  tarball's contents against the entry's import closure (OpenSpec change
-  `the-package-ships-the-files-the-entry-loads`).
+## [0.2.0] - 2026-12-20
+
+### Added
+
+- **Named persistent containers stand beside the language runtimes.** The `container` tool opens, lists and closes
+  containers at a directory the run names. The `codemode` `runtime` field accepts a container name, and a
+  container keeps its state, FIFO queue, timeout and memory-bound reset while its directory stays pinned to the
+  directory it was opened at.
+
+### Changed
+
+- **The door teaches the right runtime and names both direct declarations.** Shell work routes to the bash runtime;
+  a project's shell work routes to its container. The description invites stateful work, and the repl prompt
+  guidelines name `codemode` and `container` without claiming that the door is the only declared tool.
+
+### Fixed
+
+- **The published package carries its full import closure.** The `files` field ships `units/stategate`, so an npm
+  install contains the entry's siblings and the whole repl runtime instead of failing to load.
+- **A cell in the reset window gets a fresh child.** Once a kill is requested, the next cell spawns a fresh python,
+  bash or js child; exit and error events from the dying child can no longer settle a cell that belongs to a newer
+  child.
 
 ## [0.1.0] - 2026-12-19
 
@@ -23,3 +40,6 @@ The machine's script door stands as its own package, moved out of `@brom95/pi-wo
   and this package keeps everything about running a script. It stands with the workbench and it stands without it.
 - The codemode settings - `codemode.mode` and `codemode.inlineBudget` - are owned by this package: its installer
   ships the door's files and keeps the settings in step with the door, and the workbench's installer writes neither.
+
+[0.2.0]: https://www.npmjs.com/package/@brom95/pi-stategate/v/0.2.0
+[unreleased]: https://github.com/Brom95/pi-stategate/compare/v0.2.0...HEAD
