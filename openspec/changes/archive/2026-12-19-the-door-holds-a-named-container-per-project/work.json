@@ -1,0 +1,35 @@
+{
+  "goal": null,
+  "tasks": {
+    "1.2": {
+      "files": [
+        "units/stategate/index.ts",
+        "units/stategate/declaration-carrier.js",
+        "units/stategate/the-container-tool-stands-declared.test.mjs"
+      ],
+      "notes": [
+        "Added while working row 1.1: the registered tool is invisible to the model until it is declared - the carrier hides every declaration but the door (main spec requirement 5) and declareReplDoor puts the door in alone (requirement 6). The reader's word the feature stands for - the agent uses these tools - needs it declared; the delta carries the MODIFIED requirement 5 and the ADDED declared-set requirement."
+      ]
+    }
+  },
+  "stages": {
+    "explore": {
+      "state": "approved",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T15:39:22Z",
+      "set_by": "the reader",
+      "reason": "«я хочу эту фичу, и я хочу, чтобы агент использовал и эти инструменты и runtime» - named persistent containers per project, opened once so no command starts with cd, and the agent routes its work through them"
+    }
+  },
+  "cleared_goal": [
+    {
+      "state": "active",
+      "reason": "armed by his approval of explore: «я хочу эту фичу, и я хочу, чтобы агент использовал и эти инструменты и runtime» - named persistent containers per project, opened once so no command starts with cd, and the agent routes its work through them",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T15:39:22Z",
+      "set_by": "the reader",
+      "left_row": "",
+      "holder": ""
+    }
+  ]
+}

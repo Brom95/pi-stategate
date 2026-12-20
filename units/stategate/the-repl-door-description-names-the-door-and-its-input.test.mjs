@@ -67,7 +67,21 @@ test("the description says a call written inside the cell is not a call of the s
 	);
 });
 
-test("the description does not borrow the built-in's function-body opening", () => {
+// Row 6.2 of the-door-holds-a-named-container-per-project: the door schema's runtime description names the
+	// containers a cell can run in, and the schema does not confine the field to the three built-in names - a
+	// container name has to be able to reach the door.
+	test("the runtime parameter's description names the containers a cell can run in", () => {
+		const door = doorOf("repl");
+		assert.ok(door, "no codemode door stands registered under repl");
+		const runtimeProp = door.parameters?.properties?.runtime;
+		assert.ok(runtimeProp, "the door carries no runtime parameter");
+		const description = String(runtimeProp.description || "");
+		assert.ok(/container/i.test(description), "the runtime description does not name the containers a cell can run in: " + description);
+		const closedToBuiltins = Array.isArray(runtimeProp.enum) && runtimeProp.enum.length === 3 && ["js", "python", "bash"].every((v) => runtimeProp.enum.includes(v));
+		assert.ok(!closedToBuiltins, "the schema confines runtime to the three built-ins, so a container name can never reach the door");
+	});
+
+	test("the description does not borrow the built-in's function-body opening", () => {
 	const description = callShapePartOf();
 	assert.ok(
 		!/the raw body/.test(description),
@@ -81,4 +95,16 @@ test("the description does not borrow the built-in's function-body opening", () 
 		/`return` is a syntax error/.test(description),
 		"the door's text does not name what a top-level return costs: " + description.slice(0, 300),
 	);
+});
+
+// Row 1.1 of the-repl-door-description-invites-the-run: red first. The door's description must invite the run to
+// stateful work through the door's runtimes and named containers, and it must keep naming the door, the code
+// parameter, the raw JavaScript source, the memory bound and the per-cell timeout.
+test("the door's description invites the run to stateful work and keeps the shape sentences", () => {
+	const description = flat(callShapePartOf());
+	assert.ok(description.includes("Why use this door"), "the description carries no inviting section: " + description.slice(0, 300));
+	assert.ok(description.includes("stateful work"), "the description does not name stateful work: " + description.slice(0, 300));
+	assert.ok(description.includes("raw JavaScript source"), "the description lost what the source is");
+	assert.ok(description.includes("512 MiB"), "the description lost the memory bound");
+	assert.ok(description.includes("300 s"), "the description lost the per-cell timeout");
 });

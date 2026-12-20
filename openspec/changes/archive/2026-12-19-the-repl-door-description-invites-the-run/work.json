@@ -1,0 +1,42 @@
+{
+  "goal": {
+    "state": "active",
+    "reason": "the work is carried on: the closing of row 1.3",
+    "at": "2026-12-19",
+    "set_at": "2026-12-19T19:07:50Z",
+    "set_by": "agent",
+    "holder": "01a28ec2-270e-71af-86bc-540f2fe02d2a",
+    "history": []
+  },
+  "tasks": {
+    "1.1": {
+      "files": [
+        "units/stategate/the-repl-door-description-names-the-door-and-its-input.test.mjs"
+      ],
+      "notes": []
+    },
+    "1.2": {
+      "files": [
+        "units/stategate/teaching.js"
+      ],
+      "notes": []
+    },
+    "1.3": {
+      "files": [
+        "openspec/specs/stategate-script-door/spec.md"
+      ],
+      "notes": [
+        "the gate pair runs over the whole pi-stategate tree; the archive syncs the delta into the root spec"
+      ]
+    }
+  },
+  "stages": {
+    "explore": {
+      "state": "approved",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T19:01:04Z",
+      "set_by": "the reader",
+      "reason": "his tap on «Открыть чейндж» after the explore findings: the repl door's description should invite the run to use codemode and the repl runtimes and named containers, keeping the call shape, memory bound and per-cell timeout the spec names"
+    }
+  }
+}

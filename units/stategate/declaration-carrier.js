@@ -16,6 +16,10 @@
 
 // The one declaration a script-only session cannot do without: without it the run has no way to call anything.
 export const KEEP_DECLARED = "codemode";
+// The second declaration the run calls directly: the container tool opens, lists and closes the named persistent
+// containers (row 1.2 of the-door-holds-a-named-container-per-project). Every other declaration stays hidden behind
+// the door, reachable only through its nested calls.
+export const KEEP_DECLARED_CONTAINER = "container";
 
 // The calls the standing rules name are read by the caller (units/workbench/index.ts reads them from the live
 // machine rules text) and written here into the description of the one declaration that stays.
@@ -44,7 +48,7 @@ export function declarationCarrierTool(deps, standingCalls, standingRules, stand
 		prepareLoadout: (loadout) => {
 			const listed = (loadout && Array.isArray(loadout.declared)) ? loadout.declared : [];
 			const declared = listed.map((tool) => String((tool && tool.name) || ""));
-			const names = declared.filter((name) => name !== "" && name !== KEEP_DECLARED);
+			const names = declared.filter((name) => name !== "" && name !== KEEP_DECLARED && name !== KEEP_DECLARED_CONTAINER);
 			const line = names.join(", ");
 			const spans = typeof standingCalls === "function" ? (standingCalls() || []) : [];
 			const rules = typeof standingRules === "function" ? (standingRules() || []) : [];

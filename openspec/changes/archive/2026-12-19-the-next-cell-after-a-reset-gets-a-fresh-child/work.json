@@ -1,0 +1,24 @@
+{
+  "goal": null,
+  "tasks": {},
+  "stages": {
+    "explore": {
+      "state": "approved",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T17:45:02Z",
+      "set_by": "the reader",
+      "reason": "«приступай к хвостам» - the core's dying-window race after a memory reset, found while working row 5.2 of the-door-holds-a-named-container-per-project: a cell arriving while the reset's child is dying answers 'exited before the cell settled' instead of running in a fresh child"
+    }
+  },
+  "cleared_goal": [
+    {
+      "state": "active",
+      "reason": "armed by his approval of explore: «приступай к хвостам» - the core's dying-window race after a memory reset, found while working row 5.2 of the-door-holds-a-named-container-per-project: a cell arriving while the reset's child is dying answers 'exited before the cell settled' instead of running in a fresh child",
+      "at": "2026-12-19",
+      "set_at": "2026-12-19T17:45:02Z",
+      "set_by": "the reader",
+      "left_row": "",
+      "holder": ""
+    }
+  ]
+}

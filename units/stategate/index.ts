@@ -7,14 +7,14 @@
 // reader, the teaching text) is a copy in this package.
 import { cellOptionsOf, stripOptionsMarker } from "./cell-options.js";
 import { callShapePartOf } from "./teaching.js";
-import { declarationCarrierTool } from "./declaration-carrier.js";
+import { declarationCarrierTool, KEEP_DECLARED_CONTAINER } from "./declaration-carrier.js";
 import { NodeReplRuntime, type NodeReplExecuteResult, type NodeReplRuntimeOptions } from "./repl/node-repl.js";
 import { makeReplToolBridge } from "./repl/repl-tool-bridge.js";
 import { PersistentEnv, type EnvResult } from "./repl/persistent-env.js";
 import { PythonRunner } from "./repl/python-runner.js";
 import { BashRunner } from "./repl/bash-runner.js";
-import { existsSync, appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync, appendFileSync } from "node:fs";
+import { join, resolve, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 
 // The one name the carrier keeps standing under repl - the door itself. pi's own codemode tool answers under it.
@@ -80,7 +80,7 @@ export function makeDeps(overrides: Partial<Deps> = {}): Deps {
 // The door a repl session is handed. One tool named codemode running the persistent REPL; the runtime is one
 // instance per session, spawned on the first call, its state standing between the calls of the session. The python
 // and bash runtimes stand on the shared core: a PersistentEnv over that language's runner.
-function replDoorTool(deps: Deps) {
+function replDoorTool(deps: Deps, containerRegistry?: { containers: Map<string, ContainerRecord> }) {
 	let runtime: NodeReplRuntime | null = null;
 	let runtimeCwd: string | undefined;
 	let runtimeEnvDir: string | undefined;
@@ -148,7 +148,7 @@ function replDoorTool(deps: Deps) {
 		exposure: "model-only",
 		promptSnippet: "Run JavaScript in the session's persistent REPL; the host tools are called from inside the cell",
 		promptGuidelines: [
-			"This session declares no tool but codemode: a host tool is reached only from inside a cell, as `await tools.<name>({ ...args })`, and a call of that shape written as a tool of the session reaches nothing.",
+			replDoorNoticeText(),
 			"Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.",
 		],
 		parameters: {
@@ -157,8 +157,9 @@ function replDoorTool(deps: Deps) {
 				code: { type: "string", description: "Raw source for the chosen runtime." },
 				runtime: {
 					type: "string",
-					enum: ["js", "python", "bash"],
-					description: "The language's persistent environment the cell runs in. js (the default) keeps the tool bridge and the discovery globals; python and bash carry no bridge - the agent writes its own tools in the language. Each runtime is its own persistent child, spawned on its first cell.",
+					// No enum: a container the session holds open is named here too, and its name is the run's own -
+					// a closed enum of the three built-ins would keep a container name from ever reaching the door.
+					description: "The language's persistent environment the cell runs in: js (the default), python, bash - or the name of a container the session holds open, which runs the cell in that container at the directory it was opened at (opened with the container tool). js keeps the tool bridge and the discovery globals; python and bash carry no bridge - the agent writes its own tools in the language. Each runtime and container is its own persistent child, spawned on its first cell.",
 				},
 			},
 			required: ["code"],
@@ -205,11 +206,32 @@ function replDoorTool(deps: Deps) {
 				};
 			}
 			if (runtimeName !== "js") {
-				return {
-					content: [{ type: "text" as const, text: "stategate: unknown runtime " + runtimeName + ". The runtimes are js, python and bash. The cell ran nothing." }],
-					details: { error: "unknown runtime: " + runtimeName },
-					isError: true,
-				};
+				// The built-in runtimes stood first above; the registry stands next: a name an open container holds
+				// runs its cell in that container (rows 2-4). The unknown refusal keeps the answer it answers today.
+				const record = containerRegistry ? containerRegistry.containers.get(runtimeName) : undefined;
+				if (!record) {
+					return {
+						content: [{ type: "text" as const, text: "stategate: unknown runtime " + runtimeName + ". The runtimes are js, python and bash. The cell ran nothing." }],
+						details: { error: "unknown runtime: " + runtimeName },
+						isError: true,
+					};
+				}
+				if (record.env instanceof PersistentEnv) {
+					const containerResult = await record.env.execute(stripOptionsMarker(code), {
+						signal,
+						...(cellOptions.options?.timeoutMs !== undefined ? { timeoutMs: cellOptions.options.timeoutMs } : {}),
+					});
+					const shapedContainer = shapeEnvResult(containerResult);
+					if (!containerResult.resetReason) return shapedContainer;
+					return {
+						...shapedContainer,
+						content: [{ type: "text" as const, text: "[REPL state reset: " + containerResult.resetReason + ". Previous in-memory variables, functions, and imports were cleared; this call ran in a fresh REPL.]" }, ...(shapedContainer.content || [])],
+						details: { ...(shapedContainer.details || {}), replReset: true, replResetReason: containerResult.resetReason },
+					};
+				}
+				// The js container runs without the tool bridge: the bridge belongs to the session's own REPL, and
+				// a container is a worksite, not a second session (design decision 1).
+				return (record.env as NodeReplRuntime).execute(code, { signal });
 			}
 			// SAFETY: the bridge comes from the untyped .js module; the vendored runtime reads it as ReplToolBridge.
 			const toolBridge: any = ctx ? makeReplToolBridge({ toolCallId, ctx, deps, signal, onUpdate }) : undefined;
@@ -243,12 +265,166 @@ function replDoorTool(deps: Deps) {
 				bashEnv = null;
 			}
 			bashCwd = undefined;
+			// The containers die with the door (design decision 5 of the-door-holds-a-named-container-per-project):
+			// every open container's child ends and the registry stands empty.
+			if (containerRegistry) {
+				for (const record of containerRegistry.containers.values()) {
+					try {
+						record.env.close();
+					} catch {
+						// A child already gone is closed.
+					}
+				}
+				containerRegistry.containers.clear();
+			}
 		},
 	};
 }
 
+// A named persistent container the run opens at a directory: a worksite beside the language runtimes (rows 2-4 of
+// the-door-holds-a-named-container-per-project). The registry builds the container's env over the language's own
+// runner - the same PersistentEnv core the stateful runtimes ride - and holds it by name. The js container runs on
+// the NodeReplRuntime without the tool bridge: the bridge belongs to the session's own REPL, and a container is a
+// worksite, not a second session (design decision 1).
+export interface ContainerRecord {
+	name: string;
+	language: "js" | "python" | "bash";
+	cwd: string;
+	env: PersistentEnv | NodeReplRuntime;
+}
+
+const CONTAINER_LANGUAGES: readonly string[] = ["js", "python", "bash"];
+
+export function makeContainerRegistry(deps: Deps, options: { maxMemoryMiB?: number } = {}) {
+	const containers = new Map<string, ContainerRecord>();
+	const openContainer = (name: unknown, language: unknown, cwd: unknown): { ok: boolean; error?: string; message?: string } => {
+		const trimmedName = String(name ?? "").trim();
+		const trimmedLanguage = String(language ?? "").trim();
+		const rawCwd = String(cwd ?? "").trim();
+		if (trimmedName === "") return { ok: false, error: "the container needs a name" };
+		if (containers.has(trimmedName)) {
+			const standing = containers.get(trimmedName)!;
+			return { ok: false, error: "the container " + JSON.stringify(trimmedName) + " already stands open (" + standing.language + " at " + standing.cwd + "); close it before opening another under the same name" };
+		}
+		if (CONTAINER_LANGUAGES.includes(trimmedName)) {
+			return { ok: false, error: "the name " + JSON.stringify(trimmedName) + " is reserved for the built-in runtimes" };
+		}
+		if (!CONTAINER_LANGUAGES.includes(trimmedLanguage)) {
+			return { ok: false, error: "the container's language must be js, python or bash, not " + JSON.stringify(trimmedLanguage) };
+		}
+		if (rawCwd === "") return { ok: false, error: "the container needs the directory it is opened at" };
+		const targetCwd = resolve(isAbsolute(rawCwd) ? rawCwd : resolve(deps.cwd(), rawCwd));
+		let isDirectory = false;
+		try {
+			isDirectory = statSync(targetCwd).isDirectory();
+		} catch {
+			isDirectory = false;
+		}
+		if (!isDirectory) return { ok: false, error: "the directory " + JSON.stringify(targetCwd) + " does not exist" };
+		const envDir = deps.replEnvDir ? deps.replEnvDir() : undefined;
+		const env = trimmedLanguage === "js"
+			? new NodeReplRuntime({ cwd: targetCwd, envDir })
+			: new PersistentEnv(
+					trimmedLanguage === "python" ? new PythonRunner({ cwd: targetCwd, envDir }) : new BashRunner({ cwd: targetCwd }),
+					{ cwd: targetCwd, maxMemoryMiB: options.maxMemoryMiB },
+				);
+		containers.set(trimmedName, { name: trimmedName, language: trimmedLanguage as ContainerRecord["language"], cwd: targetCwd, env });
+		return { ok: true, message: "stategate: container " + JSON.stringify(trimmedName) + " opened for " + trimmedLanguage + " at " + targetCwd + " - its child spawns on its first cell" };
+	};
+	const closeContainer = (name: unknown): { ok: boolean; error?: string; message?: string } => {
+		const trimmed = String(name ?? "").trim();
+		const record = containers.get(trimmed);
+		if (!record) return { ok: false, error: "no container named " + JSON.stringify(trimmed) + " is open" };
+		try {
+			record.env.close();
+		} catch {
+			// A child already gone is closed: the record leaves the registry either way.
+		}
+		containers.delete(trimmed);
+		return { ok: true, message: "stategate: container " + JSON.stringify(trimmed) + " closed - its child ended, its state is dropped and its name stands free" };
+	};
+	return {
+		containers,
+		openContainer,
+		closeContainer,
+		list: () => [...containers.values()].map((record) => ({ name: record.name, language: record.language, cwd: record.cwd })),
+	};
+}
+
+// The container tool the run opens named persistent containers through: a container is a worksite - a persistent
+// child of one language at a directory the run names, opened once so the project's commands run there without a
+// cd. Row 1.1 of the-door-holds-a-named-container-per-project registers the tool beside the door; row 2.1 wires
+// open over the registry above and the list reads it, so both state what stands true. Close stands wired in row 4.1.
+function containerTool(registry: ReturnType<typeof makeContainerRegistry>) {
+	return {
+		name: "container",
+		label: "container",
+		description:
+			"Opens, lists and closes named persistent containers: a container is a worksite - a persistent child of one language (js, python or bash) at a directory the run names, opened once so the project's commands run there without a cd. A cell of the codemode door selects a container through its runtime field.",
+		exposure: "model-only",
+		promptSnippet: "Open, list and close named persistent containers - a worksite per project beside the language runtimes",
+		parameters: {
+			type: "object",
+			properties: {
+				action: {
+					type: "string",
+					enum: ["open", "list", "close"],
+					description: "open registers a named container at a language and a directory; list answers the containers that stand open; close ends one named container.",
+				},
+				name: { type: "string", description: "The container's name, for open and close." },
+				language: { type: "string", enum: ["js", "python", "bash"], description: "The container's language, for open." },
+				cwd: { type: "string", description: "The directory the container is opened at, for open." },
+			},
+			required: ["action"],
+		},
+		execute: async (_toolCallId: string, params: unknown) => {
+			const p = (params ?? {}) as { action?: unknown; name?: unknown; language?: unknown; cwd?: unknown };
+			const action = String(p.action ?? "");
+			if (action === "list") {
+				const open = registry.list();
+				return {
+					content: [{
+						type: "text" as const,
+						text: open.length === 0
+							? "stategate: no containers are open."
+							: "stategate: " + open.length + " container(s) open: " + open.map((c) => c.name + " (" + c.language + " at " + c.cwd + ")").join("; "),
+					}],
+				};
+			}
+			if (action === "close") {
+				const closed = registry.closeContainer(p.name);
+				if (!closed.ok) {
+					return {
+						content: [{ type: "text" as const, text: "stategate: " + String(closed.error) + "." }],
+						details: { error: String(closed.error) },
+						isError: true,
+					};
+				}
+				return { content: [{ type: "text" as const, text: String(closed.message) }] };
+			}
+			if (action === "open") {
+				const opened = registry.openContainer(p.name, p.language, p.cwd);
+				if (!opened.ok) {
+					return {
+						content: [{ type: "text" as const, text: "stategate: " + String(opened.error) + ". Nothing was opened." }],
+						details: { error: String(opened.error) },
+						isError: true,
+					};
+				}
+				return { content: [{ type: "text" as const, text: String(opened.message) }] };
+			}
+			return {
+				content: [{ type: "text" as const, text: "stategate: unknown container action " + JSON.stringify(action) + ". The actions are open, list and close. Nothing ran." }],
+				details: { error: "unknown container action" },
+				isError: true,
+			};
+		},
+		close: () => {},
+	};
+}
+
 export function replDoorNoticeText(): string {
-	return "This session declares one tool: `codemode`. Every tool of the session is reached from inside a cell of it, written `await tools.<name>({ ...args })` - and a call of that shape sent as a tool of the session reaches nothing, because no tool of that name is declared here.";
+	return "This session declares two tools: `codemode` and `container`. `container` is called as a tool of the session itself; every other tool of the session is reached from inside a cell of the door, written `await tools.<name>({ ...args })` - and a call of that shape sent as a tool of the session reaches nothing, because no other tool of that name is declared here.";
 }
 
 // The door is put into the set the harness declares. Registering a tool is not the same as declaring it: measured
@@ -260,17 +436,21 @@ export function declareReplDoor(deps: Deps): boolean {
 		deps.log("repl-door-declared: the harness answers no tool inventory, so the door could not be read and the declared set stands as it is");
 		return false;
 	}
-	if (inv.declared.includes(KEEP_DECLARED)) return true;
-	if (!deps.setDeclaredTools((inv.declared as string[]).concat([KEEP_DECLARED]))) {
-		deps.log("repl-door-declared: this harness answers no setActiveTools, so stategate cannot put its own door into the declared set and the session is left without a callable script door");
+	const missing = [KEEP_DECLARED, KEEP_DECLARED_CONTAINER].filter((name) => !(inv.declared as string[]).includes(name));
+	if (missing.length === 0) return true;
+	if (!deps.setDeclaredTools((inv.declared as string[]).concat(missing))) {
+		deps.log("repl-door-declared: this harness answers no setActiveTools, so stategate cannot put " + missing.join(" and ") + " into the declared set and the session is left without " + (missing.includes(KEEP_DECLARED) ? "a callable script door" : "the container tool"));
 		return false;
 	}
 	const after = deps.sessionToolInventory();
 	const list = after && Array.isArray(after.declared) ? (after.declared as string[]) : [];
+	const kept = missing.filter((name) => list.includes(name));
+	const dropped = missing.filter((name) => !list.includes(name));
 	deps.log(
-		list.includes(KEEP_DECLARED)
-			? "repl-door-declared: " + KEEP_DECLARED + " stands in the declared tools of this repl session, read back after the call from a set of " + inv.declared.length
-			: "repl-door-declared: the harness took the call and dropped " + KEEP_DECLARED + " - the declared set holds " + list.length + " name(s) and no door, so this session has no script door to call",
+		"repl-door-declared: " + kept.join(", ") + (kept.length === 1 ? " stands" : " stand") + " in the declared tools of this repl session, read back after the call from a set of " + inv.declared.length
+			+ (dropped.length
+				? "; the harness took the call and dropped " + dropped.join(", ") + " - the declared set holds " + list.length + " name(s) and " + (dropped.includes(KEEP_DECLARED) ? "no door, so this session has no script door to call" : "no container tool, so no container can be opened through it")
+				: ""),
 	);
 	return true;
 }
@@ -314,6 +494,9 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 	// The door is put up on the first run, not here: the mode is a setting and a setting is not readable while an
 	// extension is still loading, so the decision waits for a reading that answers.
 	let doorStood = false;
+	// The containers the session holds open, built when the door is put up and shared with the door's runtime
+	// resolution in row 3.1.
+	let containerRegistry: ReturnType<typeof makeContainerRegistry> | null = null;
 	const putUpTheDoor = (when: string) => {
 		if (doorStood) return;
 		const mode = deps.sessionMode();
@@ -326,7 +509,11 @@ export default function activate(pi: any, injected?: Partial<Deps>) {
 			deps.log("repl-door-register: this session's mode is " + JSON.stringify(mode) + ", so no door stands here; the mode that puts one up is repl");
 			return;
 		}
-		pi.registerTool(replDoorTool(deps));
+		containerRegistry = makeContainerRegistry(deps);
+		pi.registerTool(replDoorTool(deps, containerRegistry));
+		// The container tool stands beside the door: the run opens a named persistent container per project it works
+		// and the door's runtime field selects one over this same registry (row 3.1).
+		pi.registerTool(containerTool(containerRegistry));
 		// The carrier hides every declaration but the door and hands the door this machine's teaching text. It stands
 		// on a tool in the active set because the harness fills its hidden-declaration set only from prepareLoadout
 		// hooks (pi's agent-session.js), and a hidden declaration leaves the tool active and callable.
@@ -523,10 +710,10 @@ export function teachingBlockHandler(deps: Deps) {
 }
 
 // Row 1.6 of stategate-carries-the-script-door: the advice that corrects a tool call the model wrote as prose. Under
-// repl the session writes its calls from a script; a message that is nothing but harness call markup is a call that
-// ran nothing, and the correction is handed to the model in the same run. The trigger is narrow on purpose: only a
-// whole harness call is corrected, only up to two asks per run, and a name already corrected is refused before the
-// bound is spent, because the first message already named the exact form.
+// repl the session writes its calls from a script; harness call markup in an answer is a call that ran nothing,
+// and the correction is handed to the model in the same run. The trigger follows the bridge: markup inside prose is
+// corrected too, only up to two asks per run, and a name already corrected is refused before the bound is spent,
+// because the first message already named the exact form.
 
 function writesCallsFromScript(deps: Deps): boolean {
 	return deps.sessionMode() === "repl";
@@ -534,15 +721,16 @@ function writesCallsFromScript(deps: Deps): boolean {
 
 function nameHiddenFromModel(deps: Deps, name: string): boolean {
 	if (!writesCallsFromScript(deps)) return false;
-	// Under repl the hiding is stategate's own: the carrier keeps one declaration standing and every other one leaves
-	// the request (declaration-carrier.js, KEEP_DECLARED), so the answer is that one standing name and no other.
-	return String(name || "").trim() !== KEEP_DECLARED;
+	// Under repl the hiding is stategate's own: the carrier keeps the door and the container tool standing and every
+	// other declaration leaves the request (declaration-carrier.js, KEEP_DECLARED and KEEP_DECLARED_CONTAINER), so the
+	// answer is those two standing names and no other.
+	const standing = String(name || "").trim();
+	return standing !== KEEP_DECLARED && standing !== KEEP_DECLARED_CONTAINER;
 }
 
 const HARNESS_CALL_OPEN = "<tool_call>";
-const HARNESS_CALL_CLOSE = "</tool_call>";
 // The same shape the bridge reads the name from (internal/contract/run_ending.go harnessCallFuncName).
-const HARNESS_CALL_FUNC_NAME = /<function\s*(?:[=:]\s*([A-Za-z0-9_.\-]+)|name\s*=\s*"([^"]+)")/i;
+const HARNESS_CALL_FUNC_NAME = /<function\s*(?:[=:]\s*([^> \t\n]+)|name\s*=\s*"([^"]+)")/i;
 // What a codemode script reaches without this package registering anything: the four names the bridge's own
 // codemodeCarriesToolName answers true for.
 const PI_SCRIPT_TOOLS = ["read", "write", "edit", "bash"];
@@ -554,24 +742,9 @@ function assistantTextOf(message: any): string {
 	return blocks.filter((b: any) => b && b.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n");
 }
 
-// The bridge's harnessCallStripTags, in TypeScript: from <tool_call> to its </tool_call> inclusive, and an opener
-// with no closer swallows the rest of the text.
-function stripHarnessCallBlocks(text: string): string {
-	let out = "";
-	let rest = text;
-	for (;;) {
-		const start = rest.indexOf(HARNESS_CALL_OPEN);
-		if (start < 0) return out + rest;
-		out += rest.slice(0, start);
-		const end = rest.indexOf(HARNESS_CALL_CLOSE, start);
-		if (end < 0) return out;
-		rest = rest.slice(start + end + HARNESS_CALL_CLOSE.length);
-	}
-}
 
-function isWholeWrittenCall(text: string): boolean {
-	if (!text.includes(HARNESS_CALL_OPEN) || !text.includes("<function=")) return false;
-	return stripHarnessCallBlocks(text).trim() === "";
+function hasWrittenCallMarkup(text: string): boolean {
+	return text.includes(HARNESS_CALL_OPEN) && HARNESS_CALL_FUNC_NAME.test(text);
 }
 
 function writtenCallName(text: string): string {
@@ -632,7 +805,7 @@ export function writtenCallCorrection(deps: Deps, activeNames: () => string[] = 
 	};
 	async function decide(text: string, turnIndex: number, entriesRaw: unknown, outcome: string, boundary: string): Promise<Record<string, unknown> | undefined> {
 		if (outcome !== "completed") return undefined;
-		if (!isWholeWrittenCall(text)) return undefined;
+		if (!hasWrittenCallMarkup(text)) return undefined;
 		const asked = writtenCallName(text);
 		if (asked === "") return undefined;
 		const names = scriptNameLists(deps);
@@ -661,7 +834,9 @@ export function writtenCallCorrection(deps: Deps, activeNames: () => string[] = 
 	const onTurnEnd = async function onTurnEnd(event: any): Promise<Record<string, unknown> | undefined> {
 		if (!writesCallsFromScript(deps)) return undefined;
 		if (!event) return undefined;
-		if (Array.isArray(event.toolResults) && event.toolResults.length > 0) return undefined;
+		const toolResults = Array.isArray(event.toolResults) ? event.toolResults : [];
+		const ranCall = toolResults.length > 0 && toolResults.every((result: any) => !result?.isError);
+		if (ranCall) return undefined;
 		const out = await decide(assistantTextOf(event.message), Number(event.turnIndex ?? -1), event.entries, String(event.outcome ?? "completed"), "turn");
 		if (out) carried = null;
 		return out;

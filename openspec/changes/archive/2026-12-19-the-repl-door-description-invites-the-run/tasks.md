@@ -1,0 +1,11 @@
+# Tasks
+
+## 1. Red first: the door's description invites the run to stateful work while it still names the door, the code parameter, the raw JavaScript source, the memory bound and the per-cell timeout
+
+
+- [x] 1.1 Red first: the door's description invites the run to stateful work while it still names the door, the code parameter, the raw JavaScript source, the memory bound and the per-cell timeout
+  Measured 2026-12-19: red first: the new test in units/stategate/the-repl-door-description-names-the-door-and-its-input.test.mjs failed before the teaching edit (the description carried no inviting section); after it `bun test units/stategate/the-repl-door-description-names-the-door-and-its-input.test.mjs` answers 6 pass 0 fail (taken 2026-12-19) - the description invites the run to stateful work through the door's runtimes and named containers and still names codemode, the code parameter, the raw JavaScript source, the 512 MiB memory bound and the 300 s per-cell timeout. Full gate: 101 pass 0 fail, npx tsc clean
+- [x] 1.2 The teaching text gains an inviting, agent-directed section after the required shape text
+  Measured 2026-12-19: units/stategate/teaching.js gained an inviting, agent-directed section (## Why use this door) after the required shape text in TEACHING_LINES: a run that needs stateful work calls codemode instead of many separate host calls, and picks js, python, bash or a named container. callShapePartOf() carries the section; the description test's ordering guard still holds (codemode is named before the cell's interior) and no guarded write surface is promised. Description test 6 pass 0 fail; full gate 101 pass 0 fail, npx tsc clean
+- [x] 1.3 Gates clean over the tree and the spec delta syncs at archive
+  Measured 2026-12-19: gate pair over the tree (taken 2026-12-19): bun test answers 101 pass 0 fail across 31 files; npx tsc -p tsconfig.json answers clean. The change was archived and the archive answered specsUpdated true with 1 modified spec - the delta synced into openspec/specs/stategate-script-door/spec.md. Honest note: the archive warned that the proposal did not name the capability line stategate-script-door, though the sync applied the delta; the goal the change held was cleared

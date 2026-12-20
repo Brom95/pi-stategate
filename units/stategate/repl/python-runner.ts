@@ -85,7 +85,7 @@ export interface PythonRunnerOptions {
 export class PythonRunner implements ChildRunner {
 	private _child: ChildProcess | undefined;
 	private _buffer = "";
-	private _current: { cellId: number; handlers: CellHandlers } | undefined;
+	private _current: { cellId: number; handlers: CellHandlers; child: ChildProcess } | undefined;
 	private readonly _python: string;
 	private readonly _cwd: string | undefined;
 	private readonly _envDir: string | undefined;
@@ -129,13 +129,17 @@ export class PythonRunner implements ChildRunner {
 		});
 		child.on("exit", () => {
 			const current = this._current;
+			// A dying child settles only the cell that belongs to it: once a kill was requested the next cell runs in
+			// a fresh child, and an old child's exit must not clear or fail that newer cell's handler.
+			if (!current || current.child !== child) return;
 			this._current = undefined;
-			if (current) current.handlers.onDone({ ok: false, error: "python exited before the cell settled" });
+			current.handlers.onDone({ ok: false, error: "python exited before the cell settled" });
 		});
 		child.on("error", () => {
 			const current = this._current;
+			if (!current || current.child !== child) return;
 			this._current = undefined;
-			if (current) current.handlers.onDone({ ok: false, error: "python process error" });
+			current.handlers.onDone({ ok: false, error: "python process error" });
 		});
 		return child;
 	}
@@ -143,7 +147,7 @@ export class PythonRunner implements ChildRunner {
 	run(cellId: number, source: string, handlers: CellHandlers): void {
 		const child = this.ensure();
 		this._buffer = "";
-		this._current = { cellId, handlers };
+		this._current = { cellId, handlers, child };
 		const encoded = Buffer.from(source, "utf8").toString("base64");
 		child.stdin?.write(encoded + "\n");
 	}
@@ -185,6 +189,15 @@ export class PythonRunner implements ChildRunner {
 			process.kill(child.pid, graceful ? "SIGTERM" : "SIGKILL");
 		} catch {
 			/* Already gone. */
+		}
+		// The signal is asynchronous: until the exit event fires the child is dying, and ensure() must not hand it
+		// to the next cell. Drop the reference so the next ensure() spawns fresh; the exit handler is scoped to the
+		// child it belongs to, so the dying child cannot settle a newer cell's handler (row 1.1 of
+		// the-next-cell-after-a-reset-gets-a-fresh-child).
+		if (this._child === child) {
+			this._child = undefined;
+			this._current = undefined;
+			this._buffer = "";
 		}
 	}
 
